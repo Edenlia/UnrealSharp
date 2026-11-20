@@ -79,10 +79,11 @@ public static class BuildUtilities
     {
         if (!ShouldCompileBindings) return;
         GlueTarget target = GeneratorStatics.Target;
+        string[]? extraArguments = target.Type == "Editor" ? ["-p:UnrealSharpBuildBindings=true"] : null;
         BuildIfNeeded("Framework", FileExporter.HasModifiedEngineGlue,
             new[] { Path.Combine(target.BindingsDirectory, "UnrealSharp.dll") },
             () => GetBuildInputs(Array.Empty<string>(), framework: true),
-            () => GlueBuildUtilities.BuildFramework(target));
+            () => GlueBuildUtilities.BuildFramework(target, extraArguments: extraArguments));
     }
 
     public static void BuildEnginePluginBindings()

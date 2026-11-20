@@ -1,9 +1,8 @@
 using System;
-using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading;
 using EpicGames.UHT.Types;
 using UnrealSharpManagedGlue.PropertyTranslators;
 using UnrealSharpManagedGlue.SourceGeneration;
@@ -12,18 +11,17 @@ namespace UnrealSharpManagedGlue.Utilities;
 
 public static class FileExporter
 {
+	private static readonly object[] FileLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+	private static readonly ConcurrentDictionary<string, byte> AffectedFiles = new(StringComparer.OrdinalIgnoreCase);
+
+	public static bool HasModifiedEngineGlue { get; private set; }
+	internal static string[] GetAffectedFiles() => AffectedFiles.Keys.ToArray();
+
 	public static void Reset()
 	{
 		AffectedFiles.Clear();
 		HasModifiedEngineGlue = false;
 	}
-
-	// Sessions can share engine-level output files.
-	private static readonly ReaderWriterLockSlim ReadWriteLock = new();
-	private static readonly HashSet<string> AffectedFiles = new(StringComparer.OrdinalIgnoreCase);
-    
-	public static bool HasModifiedEngineGlue { get; private set; }
-	internal static string[] GetAffectedFiles() => AffectedFiles.ToArray();
 
 	public static void SaveGlueToDisk(UhtType type, GeneratorStringBuilder stringBuilder)
 	{
@@ -39,25 +37,15 @@ public static class FileExporter
 	public static void SaveGlueToDisk(UhtPackage package, string directory, string typeName, string text)
 	{
 		string absoluteFilePath = GetFilePath(typeName, directory);
-		bool needsWrite = true;
-
-		if (File.Exists(absoluteFilePath))
+		// Keep both the comparison and write serialized for the same output path.
+		uint lockIndex = unchecked((uint)StringComparer.OrdinalIgnoreCase.GetHashCode(absoluteFilePath)) % (uint)FileLocks.Length;
+		lock (FileLocks[lockIndex])
 		{
 			ExporterProducerContext.EnsureSafePath(absoluteFilePath);
+			AffectedFiles.TryAdd(absoluteFilePath, 0);
 			FileInfo fileInfo = new(absoluteFilePath);
 			// File.WriteAllText writes generated files as UTF-8 without a BOM.
-			if (fileInfo.Length == Encoding.UTF8.GetByteCount(text) && File.ReadAllText(absoluteFilePath) == text)
-			{
-				needsWrite = false;
-			}
-		}
-
-		ReadWriteLock.EnterWriteLock();
-		try
-		{
-			AffectedFiles.Add(absoluteFilePath);
-
-			if (!needsWrite)
+			if (fileInfo.Exists && fileInfo.Length == Encoding.UTF8.GetByteCount(text) && File.ReadAllText(absoluteFilePath) == text)
 			{
 				return;
 			}
@@ -78,10 +66,6 @@ public static class FileExporter
 				HasModifiedEngineGlue = true;
 			}
 		}
-		finally
-		{
-			ReadWriteLock.ExitWriteLock();
-		}
 	}
 
 	public static void AddUnchangedType(UhtType type)
@@ -90,19 +74,11 @@ public static class FileExporter
 
 		string directory = type.Package.GetPackageOutputDirectory();
 
-        ReadWriteLock.EnterWriteLock();
-		try
-		{
-			AffectedFiles.Add(GetFilePath(engineName, directory));
+		AffectedFiles.TryAdd(GetFilePath(engineName, directory), 0);
 
-			if (type is UhtStruct uhtStruct && uhtStruct.Functions.Any(f => f.HasMetadata("ExtensionMethod")))
-			{
-				AffectedFiles.Add(GetFilePath($"{engineName}_Extensions", directory));
-			}
-		}
-		finally
+		if (type is UhtStruct uhtStruct && uhtStruct.Functions.Any(f => f.HasMetadata("ExtensionMethod")))
 		{
-			ReadWriteLock.ExitWriteLock();
+			AffectedFiles.TryAdd(GetFilePath($"{engineName}_Extensions", directory), 0);
 		}
 	}
 
@@ -158,7 +134,7 @@ public static class FileExporter
 		string[] files = Directory.GetFiles(path);
 		foreach (string file in files)
 		{
-			if (!file.EndsWith(".generated.cs", StringComparison.Ordinal) || AffectedFiles.Contains(Path.GetFullPath(file)))
+			if (!file.EndsWith(".generated.cs", StringComparison.Ordinal) || AffectedFiles.ContainsKey(Path.GetFullPath(file)))
 			{
 				continue;
 			}
