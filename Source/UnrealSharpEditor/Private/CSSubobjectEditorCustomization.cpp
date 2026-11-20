@@ -1,43 +1,103 @@
 #include "CSSubobjectEditorCustomization.h"
 
 #include "CSSourceCodeNavigation.h"
+#include "Editor/UnrealEdEngine.h"
+#include "Preferences/UnrealEdOptions.h"
 #include "SourceCodeNavigation.h"
 #include "SubobjectData.h"
-#include "Styling/AppStyle.h"
 #include "Types/CSBlueprint.h"
 #include "Types/CSClass.h"
+#include "UnrealEdGlobals.h"
+
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+#include "Framework/Commands/UIAction.h"
+#include "SSubobjectEditor.h"
+#include "SubobjectEditorMenuContext.h"
+#include "ToolMenus.h"
+#else
+#include "Styling/AppStyle.h"
 #include "Widgets/Input/SHyperlink.h"
+#include "Widgets/SNullWidget.h"
+#endif
 
 #define LOCTEXT_NAMESPACE "CSSubobjectEditorCustomization"
 
+namespace
+{
+	// UnrealSharp declares default components through SCS. The node's Blueprint
+	// identifies the declaring class even when the component is a native type.
+	const UCSBlueprint* GetManagedComponentBlueprint(const FSubobjectData& Data)
+	{
+		// HasValidSocket checks whether this subobject has an SCS node.
+		return Data.HasValidSocket() ? Cast<UCSBlueprint>(Data.GetBlueprint()) : nullptr;
+	}
+
+	const UCSClass* GetComponentSourceClass(const UCSBlueprint& Blueprint)
+	{
+		const UCSClass* SourceClass = Cast<UCSClass>(Blueprint.GeneratedClass);
+		return IsValid(SourceClass) && SourceClass->HasManagedTypeDefinition() ? SourceClass : nullptr;
+	}
+
+	bool CanShowComponentSourceLinks()
+	{
+		return GUnrealEd && GUnrealEd->GetUnrealEdOptions()->IsCPPAllowed();
+	}
+}
+
+#if UE_VERSION_OLDER_THAN(5, 7, 0)
+void RegisterCSSubobjectSourceMenu(FToolMenuOwner Owner)
+{
+	// UE 5.6 has a component menu extension point, but no per-row widget extension.
+	FToolMenuOwnerScoped OwnerScope(Owner);
+	UToolMenu* Menu = UToolMenus::Get()->ExtendMenu("Kismet.SubobjectEditorContextMenu");
+	FToolMenuSection& Section = Menu->FindOrAddSection("UnrealSharpComponentSource");
+	Section.AddDynamicEntry("UnrealSharpComponentSourceEntry", FNewToolMenuSectionDelegate::CreateLambda([](FToolMenuSection& InSection)
+	{
+		const USubobjectEditorMenuContext* Context = InSection.FindContext<USubobjectEditorMenuContext>();
+		const TSharedPtr<SSubobjectEditor> Editor = Context ? Context->SubobjectEditor.Pin() : nullptr;
+		if (!Editor || !CanShowComponentSourceLinks())
+		{
+			return;
+		}
+
+		const TArray<FSubobjectDataHandle> Selection = Editor->GetSelectedHandles();
+		const FSubobjectData* Data = Selection.Num() == 1 ? Selection[0].GetData() : nullptr;
+		const UCSBlueprint* Blueprint = Data ? GetManagedComponentBlueprint(*Data) : nullptr;
+		const UCSClass* SourceClass = Blueprint ? GetComponentSourceClass(*Blueprint) : nullptr;
+		if (!SourceClass)
+		{
+			return;
+		}
+
+		const TWeakObjectPtr<const UClass> WeakClass(SourceClass);
+		InSection.AddMenuEntry(
+			"UnrealSharp.OpenComponentSource",
+			LOCTEXT("OpenComponentSource", "Open C# Source"),
+			LOCTEXT("OpenComponentSourceTooltip", "Open the C# class that declares this component."),
+			FSourceCodeNavigation::GetOpenSourceCodeIDEIcon(),
+			FUIAction(FExecuteAction::CreateLambda([WeakClass]()
+			{
+				FCSSourceCodeNavigation::OpenClass(WeakClass.Get());
+			})));
+	}));
+}
+#else
 #if UE_VERSION_OLDER_THAN(5, 8, 0)
 TSharedPtr<SWidget> FCSSubobjectEditorCustomization::GetControlsWidget(const FSubobjectData& Data) const
 #else
-TSharedPtr<SWidget> FCSSubobjectEditorCustomization::GetControlsWidget(TSharedRef<SSubobjectEditor>& SubobjectEditor, const FSubobjectData& Data) const
+TSharedPtr<SWidget> FCSSubobjectEditorCustomization::GetControlsWidget(TSharedRef<SSubobjectEditor>&, const FSubobjectData& Data) const
 #endif
 {
-	const UClass* SourceClass = nullptr;
-	if (!Data.IsNativeComponent())
+	const UCSBlueprint* Blueprint = GetManagedComponentBlueprint(Data);
+	if (!Blueprint)
 	{
-		if (const UCSBlueprint* Blueprint = Cast<UCSBlueprint>(Data.GetBlueprint()))
-		{
-			// An inherited component's declaration belongs to the C# actor that created it.
-			SourceClass = Blueprint->GeneratedClass;
-		}
-	}
-
-	if (!SourceClass)
-	{
-		if (const UObject* Object = Data.GetObject())
-		{
-			SourceClass = Cast<UCSClass>(Object->GetClass());
-		}
-	}
-
-	if (!SourceClass)
-	{
-		// Leave ordinary Blueprint and native component controls to the engine.
 		return nullptr;
+	}
+
+	const UCSClass* SourceClass = GetComponentSourceClass(*Blueprint);
+	if (!SourceClass)
+	{
+		return SNullWidget::NullWidget;
 	}
 
 	TWeakObjectPtr<const UClass> WeakClass(SourceClass);
@@ -46,11 +106,16 @@ TSharedPtr<SWidget> FCSSubobjectEditorCustomization::GetControlsWidget(TSharedRe
 		.Style(FAppStyle::Get(), "Common.GotoNativeCodeHyperlink")
 		.Text(LOCTEXT("EditInCSharp", "Edit in C#"))
 		.ToolTipText(FText::Format(LOCTEXT("OpenSourceTooltip", "Open the C# declaration in {0}"), FSourceCodeNavigation::GetSelectedSourceCodeIDE()))
+		.Visibility_Lambda([]()
+		{
+			return CanShowComponentSourceLinks() ? EVisibility::Visible : EVisibility::Collapsed;
+		})
 		.IsEnabled_Lambda([WeakClass]() { return WeakClass.IsValid(); })
 		.OnNavigate_Lambda([WeakClass]()
 		{
 			FCSSourceCodeNavigation::OpenClass(WeakClass.Get());
 		});
 }
+#endif
 
 #undef LOCTEXT_NAMESPACE
