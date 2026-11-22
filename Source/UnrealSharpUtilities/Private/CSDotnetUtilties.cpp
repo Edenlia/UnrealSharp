@@ -11,6 +11,7 @@
 #include "Misc/Paths.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
+#include "Misc/SecureHash.h"
 
 #if !defined(_WIN32)
 #include <limits.h>
@@ -25,6 +26,99 @@ namespace
 	}
 
 #if WITH_EDITOR
+	FString GetUserBuildStampPath()
+	{
+		return FPaths::Combine(FPaths::ProjectIntermediateDir(), TEXT("UnrealSharp"), TEXT("UserBuild.stamp"));
+	}
+
+	/**
+	 * Fingerprint of everything the startup C# build reads: the user projects and the Script folder,
+	 * the framework and glue assemblies they compile against, and the target props. Text inputs are
+	 * hashed by content (glue generators may rewrite identical files); assemblies by size and time.
+	 */
+	FString ComputeUserBuildFingerprint(const TArray<FString>& ProjectPaths)
+	{
+		TArray<FString> Entries;
+		IFileManager& FileManager = IFileManager::Get();
+		TSet<FString> UserAssemblies;
+		for (const FString& ProjectPath : ProjectPaths)
+		{
+			UserAssemblies.Add(FPaths::GetBaseFilename(ProjectPath));
+		}
+
+		auto IsBuildOutput = [](const FString& Path)
+		{
+			const FString Normalized = Path.Replace(TEXT("\\"), TEXT("/"));
+			return Normalized.Contains(TEXT("/obj/")) || Normalized.Contains(TEXT("/bin/"));
+		};
+		auto AddContent = [&Entries](const TCHAR* Path)
+		{
+			Entries.Add(FString::Printf(TEXT("%s|%s"), Path, *LexToString(FMD5Hash::HashFile(Path))));
+		};
+		auto AddTextFiles = [&](const FString& Directory, bool bRecursive)
+		{
+			auto Visitor = [&](const TCHAR* Path, const FFileStatData& Stat)
+			{
+				if (!Stat.bIsDirectory && !IsBuildOutput(Path))
+				{
+					AddContent(Path);
+				}
+				return true;
+			};
+			if (bRecursive)
+			{
+				FileManager.IterateDirectoryStatRecursively(*Directory, Visitor);
+			}
+			else
+			{
+				FileManager.IterateDirectoryStat(*Directory, Visitor);
+			}
+		};
+		auto AddAssemblies = [&](const FString& Directory, bool bSkipUserAssemblies)
+		{
+			FileManager.IterateDirectoryStat(*Directory, [&](const TCHAR* Path, const FFileStatData& Stat)
+			{
+				if (!Stat.bIsDirectory && FPaths::GetExtension(Path) == TEXT("dll") &&
+					!(bSkipUserAssemblies && UserAssemblies.Contains(FPaths::GetBaseFilename(Path))))
+				{
+					Entries.Add(FString::Printf(TEXT("%s|%lld|%lld"), Path, Stat.FileSize, Stat.ModificationTime.GetTicks()));
+				}
+				return true;
+			});
+		};
+
+		for (const FString& ProjectPath : ProjectPaths)
+		{
+			AddTextFiles(FPaths::GetPath(ProjectPath), true);
+		}
+		AddTextFiles(FPaths::ConvertRelativePathToFull(UnrealSharp::Paths::GetScriptFolderDirectory()), false);
+		AddTextFiles(FPaths::Combine(FPaths::ProjectIntermediateDir(), TEXT("UnrealSharp"), TEXT("UHT"), TEXT("Editor")), false);
+		AddTextFiles(FPaths::ProjectConfigDir(), false);
+		AddAssemblies(UnrealSharp::Paths::GetUserAssemblyDirectory(), true);
+		const FString PluginAssemblies = UnrealSharp::Paths::GetPluginAssembliesPath();
+		AddAssemblies(PluginAssemblies, false);
+		AddAssemblies(FPaths::Combine(FPaths::GetPath(PluginAssemblies), TEXT("netstandard2.0")), false);
+
+		Entries.Sort();
+		const FTCHARToUTF8 Utf8(*FString::Join(Entries, TEXT("\n")));
+		FSHAHash Hash;
+		FSHA1::HashBuffer(Utf8.Get(), Utf8.Length(), Hash.Hash);
+		return Hash.ToString();
+	}
+
+	bool HasUserBuildOutputs(const TArray<FString>& ProjectPaths)
+	{
+		const FString Directory = UnrealSharp::Paths::GetUserAssemblyDirectory();
+		for (const FString& ProjectPath : ProjectPaths)
+		{
+			if (!FPaths::FileExists(Directory / FPaths::GetBaseFilename(ProjectPath) + TEXT(".dll")))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	bool HasSdkForMajorVersion(const FString& Directory)
 	{
 		TArray<FString> SdkVersions;
@@ -420,9 +514,28 @@ bool UnrealSharp::DotNetUtilities::BuildUserSolution()
 		return true;
 	}
 
+	// Starting UAT and MSBuild for an up-to-date solution costs seconds on every Editor start.
+	const FString StampPath = GetUserBuildStampPath();
+	FString PreviousFingerprint;
+	if (FPaths::IsProjectFilePathSet() && FFileHelper::LoadFileToString(PreviousFingerprint, *StampPath) &&
+		PreviousFingerprint == ComputeUserBuildFingerprint(ProjectPaths) && HasUserBuildOutputs(ProjectPaths))
+	{
+		UE_LOG(LogUnrealSharpUtilities, Display, TEXT("C# user projects are up to date. Skipping the build."));
+		return true;
+	}
+	IFileManager::Get().Delete(*StampPath, false, true, true);
+
 	UE_LOG(LogUnrealSharpUtilities, Display, TEXT("Building C# user projects..."));
 	// Failures are reported through FCSCompileLog instead of a blocking dialog.
-	return Build::BuildUserSolution();
+	if (!Build::BuildUserSolution())
+	{
+		return false;
+	}
+	if (FPaths::IsProjectFilePathSet())
+	{
+		FFileHelper::SaveStringToFile(ComputeUserBuildFingerprint(ProjectPaths), *StampPath);
+	}
+	return true;
 }
 #endif
 
