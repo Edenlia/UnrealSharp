@@ -107,7 +107,9 @@ DECLARE_UNREALSHARP_BINDER(Bind_UScriptStruct)
 	        return FGCHandleIntPtr();
 	    }
 
-	    return Info->GetTypeGCHandle()->GetHandle();   
+	    // A native struct has no managed type when its wrapper was not generated or was trimmed from the package.
+	    const TSharedPtr<FGCHandle> TypeHandle = Info->GetTypeGCHandle();
+	    return TypeHandle.IsValid() ? TypeHandle->GetHandle() : FGCHandleIntPtr();
 	}
 
 	BIND_UNREALSHARP_FUNCTION(GetNativeStructSize)
