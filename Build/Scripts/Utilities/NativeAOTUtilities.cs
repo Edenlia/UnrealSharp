@@ -15,10 +15,11 @@ public static class NativeAOTUtilities
 {
 	public const string IosFrameworkName = IOSUtilities.FrameworkName;
 
-	public static void RunAOT(BuildCommand command, PackageProject.PackagingOptions options, string publishDirectory, string outputDirectory)
+	public static void RunAOT(BuildCommand command, PackageProject.PackagingOptions options, string publishDirectory, string outputDirectory,
+		bool trimManagedAssemblies = false)
 	{
 		PlatformUtilities Platform = PlatformUtilities.For(options.TargetPlatform);
-		CreateAOTProject(command, Platform, publishDirectory);
+		CreateAOTProject(command, Platform, publishDirectory, trimManagedAssemblies);
 		PublishAOT(options, publishDirectory, outputDirectory);
 		string Extension = Platform.NativeLibraryExtension;
 		string NativeLibrary = command.GetProjectName() + ".AOT" + Extension;
@@ -36,7 +37,7 @@ public static class NativeAOTUtilities
 		LoggerUtilities.LogUnrealSharpInfo("NativeAOT packaging complete. Native library published to: " + outputDirectory);
 	}
 
-	private static void CreateAOTProject(BuildCommand buildCommand, PlatformUtilities platform, string directory)
+	private static void CreateAOTProject(BuildCommand buildCommand, PlatformUtilities platform, string directory, bool trimManagedAssemblies)
 	{
 		string ProjectName = buildCommand.GetProjectName() + ".AOT";
 
@@ -114,6 +115,20 @@ public static class NativeAOTUtilities
 		{
 			"UnrealSharp", "UnrealSharp.Core", "UnrealSharp.Plugins"
 		};
+		if (trimManagedAssemblies)
+		{
+			// ILC compiles only what the descriptor roots and the remaining root assemblies reach, instead of every
+			// generated engine wrapper.
+			string DescriptorPath = Path.Combine(directory, ManagedTrimmingUtilities.DescriptorFileName);
+			IReadOnlyList<ManagedTrimmingUtilities.PublishedAssembly> Published = ManagedTrimmingUtilities.PrepareRoots(directory, DescriptorPath);
+			string[] Linked = Published.Where(Assembly => Assembly.Link).Select(Assembly => Assembly.Name).ToArray();
+			Roots.ExceptWith(Linked);
+			LoggerUtilities.LogUnrealSharpInfo($"NativeAOT trims managed assemblies: {string.Join(", ", Linked)}.");
+
+			XmlElement Descriptor = Document.CreateElement("TrimmerRootDescriptor");
+			Descriptor.SetAttribute("Include", ManagedTrimmingUtilities.DescriptorFileName);
+			ItemGroup.AppendChild(Descriptor);
+		}
 		foreach (string Root in Roots.OrderBy(Name => Name, StringComparer.Ordinal))
 		{
 			if (!AssemblyNames.Contains(Root))

@@ -2,6 +2,7 @@
   "ScriptDirectoryName": "SharpScript",
   "NativeAOT": false,
   "TrimFramework": false,
+  "TrimManagedAssemblies": false,
   "ExcludedHeaderPaths": [
     "Engine/Source/Editor/JsonUtilitiesEditor/Private/Tests/JsonSchemaGeneratorTests.h"
   ]

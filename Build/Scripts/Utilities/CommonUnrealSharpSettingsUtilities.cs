@@ -16,4 +16,9 @@ public static class CommonUnrealSharpSettingsUtilities
         JsonElement TrimFramework = buildCommand.GetElement("TrimFramework");
         return TrimFramework.GetBoolean();
     }
+
+    public static bool GetTrimManagedAssemblies(this BuildCommand buildCommand)
+    {
+        return buildCommand.TryGetElement("TrimManagedAssemblies", out JsonElement TrimManagedAssemblies) && TrimManagedAssemblies.GetBoolean();
+    }
 }

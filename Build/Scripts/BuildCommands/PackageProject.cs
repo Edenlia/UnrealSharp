@@ -22,6 +22,7 @@ namespace UnrealSharp.Automation.BuildCommands;
 [Help("NativeAOT", "Optional flag. Same as -Runtime=NativeAot.")]
 [Help("UserParams", "Optional. Additional parameters to forward to the user solution build. " + "These should be specified in the format -UserParams=\"-p:Property=Value\" -UserParams=\"--argument\".")]
 [Help("TrimFramework", "Optional flag. Trims the bundled .NET framework. Also enabled by \"TrimFramework\" in UnrealSharp.Settings.json.")]
+[Help("TrimManagedAssemblies", "Optional flag. Trims the UnrealSharp engine bindings, generated glue and opted-in game assemblies of a Game, Client or Server target. Also enabled by \"TrimManagedAssemblies\" in UnrealSharp.Settings.json.")]
 public class PackageProject : BuildCommand
 {
     private const string ManagedFolderName = "Managed";
@@ -38,7 +39,8 @@ public class PackageProject : BuildCommand
         UnrealArch TargetArchitecture,
         RuntimeFlavor Runtime,
         string[]? UserParams = null,
-        bool TrimFramework = false)
+        bool TrimFramework = false,
+        bool TrimManagedAssemblies = false)
     {
         public bool NativeAot => Runtime == RuntimeFlavor.NativeAot;
 
@@ -83,6 +85,14 @@ public class PackageProject : BuildCommand
         BuildUserBindings(PublishFolder, options, Arguments);
         BuildUserSolution(PublishFolder, Arguments, options);
 
+        bool TrimManagedAssemblies = ShouldTrimManagedAssemblies(options);
+        if (TrimManagedAssemblies && !options.UsesSecondStage)
+        {
+            // Link first, so framework trimming only keeps what the linked assemblies still use.
+            string ManagedTrimFolder = Path.Combine(this.GetUnrealSharpIntermediateDirectory(), "ManagedTrim");
+            ManagedTrimmingUtilities.TrimPublishedAssemblies(PublishFolder, ManagedTrimFolder);
+        }
+
         if (options.TrimFramework || this.GetTrimFramework())
         {
             if (options.UsesSecondStage)
@@ -105,10 +115,14 @@ public class PackageProject : BuildCommand
             CleanBuildArtifacts(OutputDirectory);
             if (options.NativeAot)
             {
-                NativeAOTUtilities.RunAOT(this, options, PublishFolder, OutputDirectory);
+                NativeAOTUtilities.RunAOT(this, options, PublishFolder, OutputDirectory, TrimManagedAssemblies);
             }
             else
             {
+                if (TrimManagedAssemblies)
+                {
+                    LoggerUtilities.LogUnrealSharpWarning($"TrimManagedAssemblies is not supported by {options.Runtime} yet; managed assemblies stay whole.");
+                }
                 CoreClrEmbeddedUtilities.Run(this, options, PublishFolder, OutputDirectory);
             }
             EmitInstalledFlagFile(OutputDirectory);
@@ -156,8 +170,24 @@ public class PackageProject : BuildCommand
         string[] UserParams = ParseParamValues("UserParams");
 
         bool TrimFramework = ParseParam("TrimFramework");
+        bool TrimManagedAssemblies = ParseParam("TrimManagedAssemblies");
 
-        return new PackagingOptions(ArchiveDirectory, TargetType, TargetConfiguration, TargetPlatform, TargetArchitecture, Runtime, UserParams, TrimFramework);
+        return new PackagingOptions(ArchiveDirectory, TargetType, TargetConfiguration, TargetPlatform, TargetArchitecture, Runtime, UserParams,
+            TrimFramework, TrimManagedAssemblies);
+    }
+
+    /// <summary>
+    /// The command-line flag or the "TrimManagedAssemblies" setting enables managed trimming. The setting is
+    /// ignored for Editor targets, which load and reload assemblies the linker cannot see.
+    /// </summary>
+    private bool ShouldTrimManagedAssemblies(PackagingOptions options)
+    {
+        if (options.TargetType == TargetType.Editor)
+        {
+            return false;
+        }
+
+        return options.TrimManagedAssemblies || this.GetTrimManagedAssemblies();
     }
 
     private static void LogOptions(PackagingOptions options)
@@ -192,6 +222,10 @@ public class PackageProject : BuildCommand
         else if (options.Runtime == RuntimeFlavor.CoreClrEmbedded)
         {
             CoreClrEmbeddedUtilities.Validate(options);
+        }
+        if (options.TrimManagedAssemblies && options.TargetType == TargetType.Editor)
+        {
+            throw new NotSupportedException("TrimManagedAssemblies requires a Game, Client or Server target.");
         }
 
         string HostFxrPath = DotNetUtilities.LatestHostFxrPath;
