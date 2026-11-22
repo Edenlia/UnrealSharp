@@ -24,7 +24,9 @@ DECLARE_UNREALSHARP_BINDER(Bind_UEnum)
 			return FGCHandleIntPtr();
 		}
 
-		return Info->GetTypeGCHandle()->GetHandle();   
+		// A native enum has no managed type when its wrapper was not generated.
+		const TSharedPtr<FGCHandle> TypeHandle = Info->GetTypeGCHandle();
+		return TypeHandle.IsValid() ? TypeHandle->GetHandle() : FGCHandleIntPtr();
 	}
 	
 	BIND_UNREALSHARP_FUNCTION(GetManagedEnumType)
