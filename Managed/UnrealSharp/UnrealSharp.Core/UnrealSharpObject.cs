@@ -9,6 +9,8 @@ namespace UnrealSharp.Core;
 /// </summary>
 public class UnrealSharpObject : IDisposable
 {
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "Managed trimming roots the constructors of Unreal classes.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Managed trimming roots the constructors of Unreal classes.")]
     internal static unsafe IntPtr Create(Type typeToCreate, IntPtr nativeObjectPtr)
     {
         const BindingFlags bindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
