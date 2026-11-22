@@ -49,6 +49,24 @@ Visit the website's [Get Started](https://www.unrealsharp.com/getting-started/qu
 
 If you want to contribute to the documentation, check out the [docs repository](https://github.com/UnrealSharp/unrealsharp.github.io)!
 
+## Trimming packaged games
+
+Set `"TrimManagedAssemblies": true` (and optionally `"TrimFramework": true`) in the project's
+`Config/UnrealSharp.Settings.json`, or pass `-TrimManagedAssemblies` to `PackageProject`. For Game, Client and
+Server targets, ILLink links the engine bindings (`UnrealSharp.dll`) and the generated glue after every managed
+project is published; `TrimFramework` then trims the .NET framework against the linked assemblies.
+
+The roots come from the attributes the glue and source generators already emit: every `[UClass]` type and its
+constructors (native code creates managed objects from the exact class name), interfaces and `Wrap`, enums,
+delegates and their wrappers, `Invoke_` event invokers, hand-written UFunctions and UProperties, native callback
+tables, module initializers, and the constructor, `ToNative` and fields of C#-defined structs. Wrappers of native
+structs are kept only when managed code uses them; `UScriptStruct.ManagedType` returns null for the others.
+
+Game and plugin assemblies stay whole unless they set `<UnrealSharpTrimAssembly>true</UnrealSharpTrimAssembly>`;
+a glue project can opt out with `false`. Trim warnings in trimmed assemblies fail packaging; reflection in
+assemblies kept whole is reported once per assembly (IL2104). Code that reaches engine bindings through computed
+names needs explicit roots (`DynamicDependency` or an embedded `ILLink.Descriptors.xml`).
+
 ## Code example
 
 A networked, interactable resource pickup written entirely in C#:

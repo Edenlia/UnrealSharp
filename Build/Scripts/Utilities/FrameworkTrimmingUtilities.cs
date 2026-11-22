@@ -13,12 +13,14 @@ namespace UnrealSharp.Automation.Utilities;
 
 /// <summary>
 /// Trims the self-contained .NET framework of a published UnrealSharp game.
-/// UnrealSharp, glue and user assemblies are kept unchanged, because native code finds their types and
+/// UnrealSharp, glue and user assemblies are kept unchanged here, because native code finds their types and
 /// members by name at runtime. Only the framework is trimmed against everything those assemblies reference.
+/// With TrimManagedAssemblies, <see cref="ManagedTrimmingUtilities"/> links the bindings and glue first, so the
+/// framework is trimmed against the linked assemblies.
 /// </summary>
 internal static class FrameworkTrimmingUtilities
 {
-    private const string HostAssemblyName = "UnrealSharp.Plugins";
+    internal const string HostAssemblyName = "UnrealSharp.Plugins";
     private const string TrimProjectName = "UnrealSharpFrameworkTrim";
 
     internal static void TrimFramework(string publishFolder, string workingFolder, string runtimeIdentifier, UnrealTargetConfiguration buildConfig)
@@ -94,7 +96,7 @@ internal static class FrameworkTrimmingUtilities
         LoggerUtilities.LogUnrealSharpInfo($"Trimmed framework assemblies from {SizeBefore / (1024 * 1024)} MiB to {SizeAfter / (1024 * 1024)} MiB.");
     }
 
-    private static HashSet<string> ReadFrameworkAssemblies(string depsPath)
+    internal static HashSet<string> ReadFrameworkAssemblies(string depsPath)
     {
         JsonObject Deps = ReadJson(depsPath);
         JsonObject Target = GetRuntimeTarget(Deps);

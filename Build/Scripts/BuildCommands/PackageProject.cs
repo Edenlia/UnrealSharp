@@ -19,6 +19,7 @@ namespace UnrealSharp.Automation.BuildCommands;
 [Help("NativeAOT", "Optional flag. Enables Native AOT compilation for the user solution.")]
 [Help("UserParams", "Optional. Additional parameters to forward to the user solution build. " + "These should be specified in the format -UserParams=\"-p:Property=Value\" -UserParams=\"--argument\".")]
 [Help("TrimFramework", "Optional flag. Trims the bundled .NET framework. Also enabled by \"TrimFramework\" in UnrealSharp.Settings.json.")]
+[Help("TrimManagedAssemblies", "Optional flag. Trims the UnrealSharp engine bindings, generated glue and opted-in game assemblies of a Game, Client or Server target. Also enabled by \"TrimManagedAssemblies\" in UnrealSharp.Settings.json.")]
 public class PackageProject : BuildCommand
 {
     private const string ManagedFolderName = "Managed";
@@ -34,7 +35,8 @@ public class PackageProject : BuildCommand
         UnrealArch TargetArchitecture,
         bool NativeAot,
         string[]? UserParams = null,
-        bool TrimFramework = false);
+        bool TrimFramework = false,
+        bool TrimManagedAssemblies = false);
 
     public override void ExecuteBuild()
     {
@@ -58,6 +60,13 @@ public class PackageProject : BuildCommand
         BuildBindingsSolution(Arguments, options.BuildConfiguration);
         BuildUserBindings(PublishFolder, options, Arguments);
         BuildUserSolution(PublishFolder, Arguments, options);
+
+        if (ShouldTrimManagedAssemblies(options))
+        {
+            // Link first, so framework trimming only keeps what the linked assemblies still use.
+            string ManagedTrimFolder = Path.Combine(this.GetUnrealSharpIntermediateDirectory(), "ManagedTrim");
+            ManagedTrimmingUtilities.TrimPublishedAssemblies(PublishFolder, ManagedTrimFolder);
+        }
 
         if (options.TrimFramework || this.GetTrimFramework())
         {
@@ -87,8 +96,24 @@ public class PackageProject : BuildCommand
         string[] UserParams = ParseParamValues("UserParams");
 
         bool TrimFramework = ParseParam("TrimFramework");
+        bool TrimManagedAssemblies = ParseParam("TrimManagedAssemblies");
 
-        return new PackagingOptions(ArchiveDirectory, TargetType, TargetConfiguration, TargetPlatform, TargetArchitecture, NativeAot, UserParams, TrimFramework);
+        return new PackagingOptions(ArchiveDirectory, TargetType, TargetConfiguration, TargetPlatform, TargetArchitecture, NativeAot, UserParams,
+            TrimFramework, TrimManagedAssemblies);
+    }
+
+    /// <summary>
+    /// The command-line flag or the "TrimManagedAssemblies" setting enables managed trimming. The setting is
+    /// ignored for Editor targets, which load and reload assemblies the linker cannot see.
+    /// </summary>
+    private bool ShouldTrimManagedAssemblies(PackagingOptions options)
+    {
+        if (options.TargetType == TargetType.Editor)
+        {
+            return false;
+        }
+
+        return options.TrimManagedAssemblies || this.GetTrimManagedAssemblies();
     }
 
     private static void LogOptions(PackagingOptions options)
@@ -100,6 +125,7 @@ public class PackageProject : BuildCommand
         LoggerUtilities.LogUnrealSharpInfo($"UE Build Configuration: {options.BuildConfiguration}");
         LoggerUtilities.LogUnrealSharpInfo($"UE Target Type: {options.TargetType}");
         LoggerUtilities.LogUnrealSharpInfo($"Native AOT: {options.NativeAot}");
+        LoggerUtilities.LogUnrealSharpInfo($"Trim managed assemblies: {options.TrimManagedAssemblies}");
 
         if (options.UserParams is { Length: > 0 })
         {
@@ -119,6 +145,11 @@ public class PackageProject : BuildCommand
         if (options.NativeAot)
         {
             throw new NotSupportedException("Native AOT packaging is not currently supported. This option is reserved for future use and should not be set.");
+        }
+
+        if (options.TrimManagedAssemblies && options.TargetType == TargetType.Editor)
+        {
+            throw new NotSupportedException("TrimManagedAssemblies requires a Game, Client or Server target.");
         }
 
         string HostFxrPath = DotNetUtilities.LatestHostFxrPath;

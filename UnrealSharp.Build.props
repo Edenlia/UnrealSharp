@@ -14,6 +14,11 @@
     <DefineConstants>$(DefineConstants);NATIVE_AOT</DefineConstants>
   </PropertyGroup>
 
+  <!-- Packaged games: true trims this assembly with TrimManagedAssemblies, false keeps a glue assembly whole. -->
+  <ItemGroup Condition="'$(UnrealSharpTrimAssembly)' != '' and '$(UETargetType)' != 'Editor'">
+    <AssemblyMetadata Include="UnrealSharp.TrimAssembly" Value="$(UnrealSharpTrimAssembly)" />
+  </ItemGroup>
+
   <Target Name="DebugUETargetType" BeforeTargets="Compile">
     <Message Importance="high" Text="Build Parameters: Target Type: $(UETargetType) ($(WithTargetType)) | Configuration: $(UEBuildConfig) ($(WithBuildConfig))" />
   </Target>

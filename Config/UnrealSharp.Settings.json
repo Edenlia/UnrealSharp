@@ -1,4 +1,5 @@
 {
   "ScriptDirectoryName": "Script",
-  "TrimFramework": false
+  "TrimFramework": false,
+  "TrimManagedAssemblies": false
 }
