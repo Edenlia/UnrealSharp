@@ -27,6 +27,7 @@ public class PluginLoadContext : AssemblyLoadContext
         return useResolver ? new AssemblyDependencyResolver(assemblyPath) : null;
     }
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Packaged plugin assemblies are published and trimmed together with the assemblies they use.")]
     protected override Assembly? Load(AssemblyName assemblyName)
     {
         if (string.IsNullOrEmpty(assemblyName.Name))

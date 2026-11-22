@@ -35,6 +35,7 @@ public static class UnmanagedCallbacks
     }
 
     [UnmanagedCallersOnly]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Managed trimming roots Wrap on every Unreal interface type.")]
     public static IntPtr CreateNewManagedObjectWrapper(IntPtr managedObjectHandle, IntPtr typeHandlePtr)
     {
         try
@@ -80,6 +81,7 @@ public static class UnmanagedCallbacks
     }
     
     [UnmanagedCallersOnly]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Managed trimming roots Invoke_ methods and hand-written UFunctions on their declaring types.")]
     public static unsafe IntPtr GetManagedMethod(IntPtr typeHandlePtr, char* methodName)
     {
         try
@@ -120,6 +122,8 @@ public static class UnmanagedCallbacks
     }
     
     [UnmanagedCallersOnly]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Managed trimming roots the constructors of C#-defined Unreal structs, the only structs native code initializes here.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Managed trimming roots ToNative on C#-defined Unreal structs.")]
     public static void InitializeStruct(IntPtr structHandle, IntPtr buffer)
     {
         try
@@ -154,6 +158,7 @@ public static class UnmanagedCallbacks
     }
     
     [UnmanagedCallersOnly]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Managed trimming roots the Unreal types native code looks up by name; a missing native struct wrapper returns no handle.")]
     public static unsafe IntPtr GetManagedTypeHandle(IntPtr assemblyHandle, char* fullTypeName)
     {
         try

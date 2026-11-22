@@ -154,6 +154,7 @@ internal interface IConsoleVariableChangedHandler
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class ConsoleObjectInitializer
 {
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2059", Justification = "Generated initializers pass typeof() of the declaring type; managed trimming keeps static constructors of kept types in trimmed game assemblies.")]
     public static void RegisterConsoleObjects(Type declaringType)
     {
         try

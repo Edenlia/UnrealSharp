@@ -81,6 +81,7 @@ public abstract class TDelegateBase<T> where T : Delegate
     
     public readonly DelegateBase<T> InnerDelegate;
     
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Managed trimming roots generated delegate wrappers, which are found by name.")]
     static TDelegateBase()
     {
         Type delegateType = typeof(T);
@@ -97,6 +98,7 @@ public abstract class TDelegateBase<T> where T : Delegate
         Wrapper = foundWrapper;
     }
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2077", Justification = "Managed trimming roots every member of generated delegate wrappers.")]
     internal TDelegateBase()
     {
         InnerDelegate = (DelegateBase<T>?) Activator.CreateInstance(Wrapper)
