@@ -6,31 +6,7 @@
 #include "UnrealSharpUtils.h"
 
 #if WITH_EDITOR
-#include "Engine/DataTable.h"
-#include "UObject/UObjectIterator.h"
 #include "UserDefinedStructure/UserDefinedStructEditorData.h"
-
-namespace
-{
-	// Mirrors FStructureEditorUtils::BroadcastPreChange for managed structs: tables must serialize their rows
-	// with the old layout before the struct is relinked. The hot reload's BroadcastPostChange restores them.
-	void CleanDataTablesBeforeStructChange(const UScriptStruct* Struct)
-	{
-		if (Struct->GetStructureSize() == 0)
-		{
-			return;
-		}
-
-		for (TObjectIterator<UDataTable> It; It; ++It)
-		{
-			UDataTable* DataTable = *It;
-			if (DataTable->RowStruct == Struct)
-			{
-				DataTable->CleanBeforeStructChange();
-			}
-		}
-	}
-}
 #endif
 
 UCSManagedStructCompiler::UCSManagedStructCompiler()
@@ -44,8 +20,8 @@ void UCSManagedStructCompiler::Compile(UField* TypeToRecompile, const TSharedPtr
 	TSharedPtr<FCSStructReflectionData> StructReflectionData = ManagedTypeDefinition->GetReflectionData<FCSStructReflectionData>();
 	
 #if WITH_EDITOR
-	CleanDataTablesBeforeStructChange(Struct);
-	Struct->PrepareForRecompile();
+	TArray<TSharedPtr<FCSManagedTypeDefinition>> ManagedOwners;
+	Struct->PrepareForRecompile(ManagedOwners);
 #endif
 
 	PurgeStruct(Struct);
@@ -66,6 +42,14 @@ void UCSManagedStructCompiler::Compile(UField* TypeToRecompile, const TSharedPtr
 
 #if WITH_EDITOR
 	UCSManager::Get().OnNewStructEvent().Broadcast(Struct);
+
+	// Types embedding the struct still point at its previous layout and must be rebuilt against the new one,
+	// as the editor recompiles user defined structs that contain a changed struct.
+	for (const TSharedPtr<FCSManagedTypeDefinition>& ManagedOwner : ManagedOwners)
+	{
+		ManagedOwner->SetDirtyFlags(StructuralChanges);
+		ManagedOwner->Compile();
+	}
 #endif
 }
 
