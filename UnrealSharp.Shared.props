@@ -28,11 +28,6 @@
       <HintPath>$(UnrealSharpBindingsDirectory)/UnrealSharp.dll</HintPath>
     </Reference>
 
-    <!-- Merged bindings are built before project glue, just like UnrealSharp.dll. -->
-    <Reference Include="_MergedEnginePlugin" Condition="'$(UnrealSharpReferencesMergedBindings)' == 'true' and '$(MSBuildProjectName)' != '_MergedEnginePlugin'">
-      <HintPath>$(UnrealSharpUserAssemblyDirectory)/_MergedEnginePlugin.dll</HintPath>
-    </Reference>
-	
 	<Reference Include="UnrealSharp.Binds">
       <HintPath>$(UnrealSharpBindingsDirectory)/UnrealSharp.Binds.dll</HintPath>
     </Reference>

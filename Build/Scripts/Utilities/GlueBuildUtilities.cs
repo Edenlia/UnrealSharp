@@ -44,35 +44,29 @@ public static class GlueBuildUtilities
             target.CopyBundle(output);
             return;
         }
-        BuildEnginePluginBindings(target, output, extraArguments);
+        BuildUnitBindings(target, output, extraArguments);
         BuildProjectBindings(target, output, extraArguments);
         EmitGlueLoadOrder(target, output);
     }
 
-    public static void BuildEnginePluginBindings(GlueTarget target, string? outputDirectory = null, IList<string>? extraArguments = null)
+    /// <summary>Builds every engine glue unit from source. The Editor reuses cached units instead.</summary>
+    public static void BuildUnitBindings(GlueTarget target, string? outputDirectory = null, IList<string>? extraArguments = null)
     {
-        BuildGlueProjects(target, target.Projects.Where(IsEnginePluginProject), "EnginePlugin", outputDirectory ?? target.OutputDirectory, extraArguments);
+        BuildGlueProjects(target, target.Projects.Where(target.IsUnitProject), "Units", outputDirectory ?? target.OutputDirectory, extraArguments);
     }
 
     public static void BuildProjectBindings(GlueTarget target, string? outputDirectory = null, IList<string>? extraArguments = null)
     {
-        BuildGlueProjects(target, target.Projects.Where(project => !IsEnginePluginProject(project)), "Project", outputDirectory ?? target.OutputDirectory, extraArguments);
+        BuildGlueProjects(target, target.Projects.Where(project => !target.IsUnitProject(project)), "Project", outputDirectory ?? target.OutputDirectory, extraArguments);
     }
-
-    private static bool IsEnginePluginProject(string project) =>
-        string.Equals(Path.GetFileNameWithoutExtension(project), GlueTarget.MergedAssemblyName, StringComparison.OrdinalIgnoreCase);
 
     private static void BuildGlueProjects(GlueTarget target, IEnumerable<string> projectPaths, string buildFolder, string output, IList<string>? extraArguments)
     {
         string[] projects = projectPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (projects.Length == 0) return;
         CsProjectUtilities.UpdateUnrealSharpImports(() => Path.Combine(target.PluginDirectory, "UnrealSharp.Shared.props"), projects);
-        string solutionName = buildFolder == "EnginePlugin" ? GlueTarget.MergedAssemblyName : "UnrealSharpGlue";
-        string solution = WriteSolution(Path.Combine(target.Root, "Build", buildFolder), projects, solutionName);
+        string solution = WriteSolution(Path.Combine(target.Root, "Build", buildFolder), projects, buildFolder == "Units" ? "UnrealSharpGlueUnits" : "UnrealSharpGlue");
         List<string> arguments = GlueTargetUtilities.BuildArguments(target);
-        // Merged bindings can depend on independent glue projects outside this solution.
-        if (buildFolder == "EnginePlugin")
-            arguments.Add("-p:ShouldUnsetParentConfigurationAndPlatform=false");
         if (extraArguments != null) arguments.AddRange(extraArguments);
         arguments.Add($"-p:UnrealSharpUserAssemblyDirectory={output}");
         arguments.Add($"-p:PublishDir={output}");

@@ -8,11 +8,12 @@ using UnrealBuildTool;
 
 namespace UnrealSharpManagedGlue.Utilities;
 
-/// <summary>Plugin ownership and UnrealSharp's required (not all enabled) plugin closure.</summary>
+/// <summary>Plugin ownership, UnrealSharp's required plugin closure and the default plugin closure.</summary>
 public sealed class PluginGluePolicy
 {
     private readonly Dictionary<string, PluginInfo> _owners = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _required = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _defaults = new(StringComparer.OrdinalIgnoreCase);
 
     public PluginGluePolicy()
     {
@@ -72,19 +73,32 @@ public sealed class PluginGluePolicy
             foreach (ModuleDescriptor module in plugin.Descriptor.Modules) _owners.TryAdd(module.Name, plugin);
         }
 
-        Queue<PluginInfo> pending = new();
-        pending.Enqueue(unrealSharp);
+        CloseOverPluginReferences(plugins, new[] { unrealSharp }, _required, requireAll: true);
+        // Engine plugins enabled by default, and the plugins they require, are present in nearly
+        // every project. Their glue is the shared base unit (GlueUnit) rather than per-project units.
+        CloseOverPluginReferences(plugins, plugins.Values.Where(plugin => plugin.LoadedFrom == PluginLoadedFrom.Engine &&
+            plugin.Descriptor.bEnabledByDefault == true && plugin.Descriptor.SupportsTargetPlatform(GeneratorStatics.TargetPlatform)),
+            _defaults, requireAll: false);
+    }
+
+    private static void CloseOverPluginReferences(Dictionary<string, PluginInfo> plugins, IEnumerable<PluginInfo> roots,
+        HashSet<string> result, bool requireAll)
+    {
+        Queue<PluginInfo> pending = new(roots);
         while (pending.TryDequeue(out PluginInfo? plugin))
         {
-            if (!_required.Add(plugin.Name) || plugin.Descriptor.Plugins == null) continue;
-            GeneratorStatics.Factory.AddExternalDependency(plugin.File.FullName);
+            if (!result.Add(plugin.Name) || plugin.Descriptor.Plugins == null) continue;
+            if (requireAll) GeneratorStatics.Factory.AddExternalDependency(plugin.File.FullName);
             foreach (PluginReferenceDescriptor reference in plugin.Descriptor.Plugins)
             {
                 if (reference.bOptional || !reference.IsEnabledForPlatform(GeneratorStatics.TargetPlatform) ||
                     !reference.IsEnabledForTarget(GeneratorStatics.TargetType) ||
                     !reference.IsEnabledForTargetConfiguration(GeneratorStatics.TargetConfiguration)) continue;
                 if (!plugins.TryGetValue(reference.Name, out PluginInfo? dependency))
-                    throw new InvalidOperationException($"Required UnrealSharp plugin '{reference.Name}' was not found ({plugin.Name}).");
+                {
+                    if (requireAll) throw new InvalidOperationException($"Required UnrealSharp plugin '{reference.Name}' was not found ({plugin.Name}).");
+                    continue;
+                }
                 if (dependency.Descriptor.SupportsTargetPlatform(GeneratorStatics.TargetPlatform)) pending.Enqueue(dependency);
             }
         }
@@ -96,4 +110,7 @@ public sealed class PluginGluePolicy
         _owners.TryGetValue(package.GetModuleShortName(), out PluginInfo? owner) ? owner : null;
 
     public bool IsRequired(PluginInfo plugin) => _required.Contains(plugin.Name);
+
+    /// <summary>Whether the module's plugin is enabled by default or required by such a plugin.</summary>
+    public bool IsEnabledByDefault(UhtPackage package) => GetOwner(package) is PluginInfo owner && _defaults.Contains(owner.Name);
 }

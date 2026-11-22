@@ -8,6 +8,12 @@ using System.Text.Json;
 
 namespace UnrealSharpManagedGlue.Utilities;
 
+/// <summary>
+/// Decides which generated sources are still valid. The framework sources are shared by every
+/// project of this plugin copy and are only regenerated when they would change (another generator
+/// or framework layout). A target's own sources are regenerated when its generator changed; a new
+/// target or a changed plugin selection is exported incrementally.
+/// </summary>
 public static class ExporterValidator
 {
 	public static void Reset()
@@ -24,7 +30,7 @@ public static class ExporterValidator
 	{
 		string executingAssemblyPath = Assembly.GetExecutingAssembly().Location;
 		DateTime executingAssemblyLastWriteTime = File.GetLastWriteTimeUtc(executingAssemblyPath);
-		
+
 		if (!File.Exists(AssemblyModificationTimeFile))
 		{
 			return true;
@@ -59,10 +65,11 @@ public static class ExporterValidator
 				.OrderBy(module => module.ModuleName, StringComparer.Ordinal)
 				.Select(module => new { module.ModuleName, module.AssemblyName })
 		});
-		// Fixed sources are shared by compatible projects. Project paths and
-		// optional plugin membership belong only to the per-target layout above.
+		// Framework sources are shared by every project of this plugin copy. They depend on the
+		// generator and on the framework module set, never on a project's optional plugins.
 		string sharedLayout = JsonSerializer.Serialize(new
 		{
+			Generator = Assembly.GetExecutingAssembly().ManifestModule.ModuleVersionId,
 			UnrealSharpSettingsUtilities.ExcludedHeaderPaths,
 			GeneratorStatics.Target.Type,
 			GeneratorStatics.Target.Configuration,
@@ -78,24 +85,45 @@ public static class ExporterValidator
 					Defines = module.Module.GetModule().PublicDefines.OrderBy(define => define, StringComparer.Ordinal)
 				})
 		});
-		bool layoutChanged = !File.Exists(layoutPath) || File.ReadAllText(layoutPath) != layout ||
-			!File.Exists(sharedLayoutPath) || File.ReadAllText(sharedLayoutPath) != sharedLayout;
+		bool targetChanged = !File.Exists(layoutPath) || File.ReadAllText(layoutPath) != layout;
+		bool sharedChanged = !File.Exists(sharedLayoutPath) || File.ReadAllText(sharedLayoutPath) != sharedLayout;
+		bool newTarget = !File.Exists(layoutPath) && !File.Exists(AssemblyModificationTimeFile);
+		bool generatorChanged = !newTarget && HasAssemblyRecentlyChanged();
 
 		bool producerMatches = ExporterProducerContext.Initialize();
-		if (producerMatches && !HasAssemblyRecentlyChanged() && !layoutChanged)
+		if (ExporterProducerContext.IsTracking && (!producerMatches || targetChanged || sharedChanged || generatorChanged))
 		{
-			ExporterProducerContext.PrepareIncrementalExport();
-			PackageHeadersTracker.DeserializeModuleHeaders();
+			// Packaged targets keep the transactional full re-export of the producer protocol.
+			ConsoleUtilities.Log("Exporter or assembly membership changed. Re-exporting bindings for this target...");
+			ExporterProducerContext.CleanGeneratedOutputs();
+			PendingLayout = layout;
+			PendingSharedLayout = sharedLayout;
 			return;
 		}
 
-		ConsoleUtilities.Log("Exporter or assembly membership changed. Re-exporting bindings for this target...");
-		if (ExporterProducerContext.IsTracking)
-			ExporterProducerContext.CleanGeneratedOutputs();
-		else
-			CleanModules();
-		PendingLayout = layout;
-		PendingSharedLayout = sharedLayout;
+		if (sharedChanged || generatorChanged)
+		{
+			ConsoleUtilities.Log(sharedChanged
+				? "Framework glue layout or generator changed. Re-exporting shared framework bindings..."
+				: "Glue generator changed. Re-exporting bindings for this target...");
+			CleanModules(cleanFramework: sharedChanged, cleanTarget: generatorChanged);
+			PendingLayout = layout;
+			PendingSharedLayout = sharedLayout;
+			return;
+		}
+
+		if (targetChanged)
+		{
+			// Every module writes to its own directory and a new module has no header record yet,
+			// so the existing output stays valid. Departed modules are removed after the export.
+			ConsoleUtilities.Log(newTarget
+				? "Exporting bindings for a new target..."
+				: "Optional module membership changed. Exporting incrementally...");
+			PendingLayout = layout;
+			PendingSharedLayout = sharedLayout;
+		}
+		ExporterProducerContext.PrepareIncrementalExport();
+		PackageHeadersTracker.DeserializeModuleHeaders();
 	}
 
 	public static void CompleteExport()
@@ -123,15 +151,18 @@ public static class ExporterValidator
 		File.WriteAllText(AssemblyModificationTimeFile, executingAssemblyLastWriteTime.ToString("o"));
 	}
 
-	private static void CleanModules()
+	private static void CleanModules(bool cleanFramework, bool cleanTarget)
 	{
-		IEnumerable<ModuleInfo> modules = ModuleUtilities.PackageToModuleInfo.Values;
-
-		foreach (ModuleInfo module in modules)
+		foreach (ModuleInfo module in ModuleUtilities.PackageToModuleInfo.Values)
 		{
+			if (!(module.IsPartOfEngine ? cleanFramework : cleanTarget))
+			{
+				continue;
+			}
+
 			FileExporter.CleanGeneratedFolder(module.Module.GetPackageOutputDirectory());
 
-			if (module.IsPartOfEngine || !File.Exists(module.CsProjPath))
+			if (module.IsPartOfEngine || module.IsEngineGlueUnit || !File.Exists(module.CsProjPath))
 			{
 				continue;
 			}

@@ -11,8 +11,9 @@ namespace UnrealSharp.Shared;
 public sealed class GlueTarget
 {
     public const int CurrentVersion = 5;
-    public const string MergedAssemblyName = "_MergedEnginePlugin";
     public const string FileName = "UnrealSharp.Target.json";
+    /// <summary>Directory name of the generated engine glue unit projects below <see cref="Root"/>.</summary>
+    public const string UnitsDirectoryName = "Units";
     public int Version { get; set; } = CurrentVersion;
     public string IntermediateDirectory { get; set; } = "";
     public string Name { get; set; } = "";
@@ -44,7 +45,18 @@ public sealed class GlueTarget
     [JsonIgnore] public string OutputRoot => IsDistributionBuild ? BindingsRoot
         : Path.Combine(string.IsNullOrEmpty(ProjectFile) ? PluginDirectory : ProjectDirectory, "Binaries", "Managed");
     [JsonIgnore] public string OutputDirectory => Path.Combine(OutputRoot, Framework);
+    [JsonIgnore] public string UnitsDirectory => Path.Combine(Root, UnitsDirectoryName);
+    /// <summary>
+    /// Content-addressed engine glue unit assemblies. It lives beside the plugin so that
+    /// every project using this plugin copy can reuse identical units; entries are immutable.
+    /// </summary>
+    [JsonIgnore] public string GlueCacheDirectory => Path.Combine(PluginDirectory, "Intermediate", "UnrealSharp", "GlueCache");
     [JsonIgnore] public string ManifestPath => Path.Combine(Root, FileName);
+
+    /// <summary>True for an engine glue unit project generated below <see cref="UnitsDirectory"/>.</summary>
+    public bool IsUnitProject(string project) =>
+        string.Equals(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(project))), Path.GetFullPath(UnitsDirectory),
+            StringComparison.OrdinalIgnoreCase);
     [JsonIgnore] public string PropsPath => Path.Combine(Root, "UnrealSharp.Target.props");
 
     public void Save()

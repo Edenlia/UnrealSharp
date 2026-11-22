@@ -95,10 +95,9 @@ internal static class WasmManagedPreparation
             var built = new List<string>();
             string pluginOutput = CompileProject(baseProject, null); built.Add(pluginOutput);
             string packageDirectory = Path.GetDirectoryName(pluginOutput)!;
-            // CP merges engine-plugin bindings into a single assembly. Other projects
-            // reference it by HintPath, so publish each Game output before building its consumers.
-            foreach (string project in glue.OrderByDescending(path =>
-                         Path.GetFileNameWithoutExtension(path) == GlueTarget.MergedAssemblyName))
+            // Engine glue units reference each other as projects. Project glue references them by
+            // HintPath, so publish every unit's Game output before building its consumers.
+            foreach (string project in glue.OrderBy(path => _gameTarget!.IsUnitProject(path) ? 0 : 1))
             {
                 string output = CompileProject(project, packageDirectory);
                 Copy(output, Path.Combine(GameReferences, Path.GetFileName(output)));

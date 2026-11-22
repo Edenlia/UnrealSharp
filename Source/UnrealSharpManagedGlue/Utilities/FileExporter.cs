@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
 using EpicGames.UHT.Types;
 using UnrealSharpManagedGlue.PropertyTranslators;
 using UnrealSharpManagedGlue.SourceGeneration;
+using UnrealSharp.Shared;
 
 namespace UnrealSharpManagedGlue.Utilities;
 
@@ -89,6 +91,50 @@ public static class FileExporter
 		foreach (ModuleInfo plugin in ModuleUtilities.PackageToModuleInfo.Values)
 		{
 			CleanOldFilesInDirectories(plugin.GlueOutputDirectory, plugin);
+		}
+
+		RemoveDepartedOutputs();
+	}
+
+	/// <summary>
+	/// Membership changes are exported incrementally, so remove the generated sources of modules
+	/// and the projects of units that left this target. Nothing may compile or package them again.
+	/// </summary>
+	private static void RemoveDepartedOutputs()
+	{
+		GlueTarget target = GeneratorStatics.Target;
+		HashSet<string> current = new(ModuleUtilities.PackageToModuleInfo.Values.Select(module => Path.GetFullPath(module.GlueOutputDirectory)),
+			StringComparer.OrdinalIgnoreCase);
+		if (Directory.Exists(target.Root))
+		{
+			foreach (string directory in Directory.EnumerateDirectories(target.Root))
+			{
+				if (current.Contains(Path.GetFullPath(directory))) continue;
+				// A module output directory, including its generated project and build products.
+				if (Directory.GetFiles(directory, "*.generated.cs", SearchOption.TopDirectoryOnly).Length == 0) continue;
+				ExporterProducerContext.InvalidateCompletion();
+				ExporterProducerContext.EnsureSafePath(directory);
+				Directory.Delete(directory, recursive: true);
+			}
+		}
+
+		// The merged engine plugin project of the previous layout.
+		foreach (string legacy in new[] { Path.Combine(target.Root, "_MergedEnginePlugin"), Path.Combine(target.Root, "Build", "EnginePlugin") })
+		{
+			if (!Directory.Exists(legacy)) continue;
+			ExporterProducerContext.InvalidateCompletion();
+			ExporterProducerContext.EnsureSafePath(legacy);
+			Directory.Delete(legacy, recursive: true);
+		}
+
+		if (!Directory.Exists(target.UnitsDirectory)) return;
+		HashSet<string> units = new(GlueUnit.All.Select(unit => unit.Name), StringComparer.OrdinalIgnoreCase);
+		foreach (string directory in Directory.EnumerateDirectories(target.UnitsDirectory))
+		{
+			if (units.Contains(Path.GetFileName(directory))) continue;
+			ExporterProducerContext.InvalidateCompletion();
+			ExporterProducerContext.EnsureSafePath(directory);
+			Directory.Delete(directory, recursive: true);
 		}
 	}
 

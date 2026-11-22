@@ -100,6 +100,10 @@ public static class Program
             // for another platform can replace it without changing native headers.
             // Track the context so returning to a cached target regenerates its glue.
             factory.AddExternalDependency(GeneratorStatics.Target.ManifestPath);
+            // Disabling a plugin removes modules without touching any header, which alone would not
+            // rerun UHT, leaving the plugin's glue compiled and loadable. The plugin selection lives
+            // in the project descriptor and the target rules, so they are export inputs too.
+            AddProjectSelectionDependencies(factory);
             // Files track edits/removals; directories also invalidate UHT for newly added framework inputs.
             foreach (string input in BuildUtilities.GetFrameworkInputDirectories().Concat(BuildUtilities.GetFrameworkInputFiles()))
                 factory.AddExternalDependency(input);
@@ -118,7 +122,7 @@ public static class Program
             RunStage(4, "Synchronize and build project glue", () =>
             {
                 ModuleFactory.SyncModuleProjects();
-                BuildUtilities.BuildEnginePluginBindings();
+                BuildUtilities.BuildEngineGlueUnits();
                 BuildUtilities.BuildProjectBindings();
                 BuildUtilities.PublishRuntimeContext();
             });
@@ -182,6 +186,17 @@ public static class Program
         UnrealSharp.Automation.Utilities.UnrealSharpSettingsUtilities.Reset();
         GeneratorStatics.Reset();
         ExporterProducerContext.Reset();
+    }
+
+    private static void AddProjectSelectionDependencies(IUhtExportFactory factory)
+    {
+        string? projectFile = factory.Session.ProjectFile;
+        if (string.IsNullOrEmpty(projectFile)) return;
+        factory.AddExternalDependency(projectFile);
+        string source = Path.Combine(Path.GetDirectoryName(projectFile)!, "Source");
+        if (!Directory.Exists(source)) return;
+        foreach (string targetRules in Directory.EnumerateFiles(source, "*.Target.cs", SearchOption.TopDirectoryOnly))
+            factory.AddExternalDependency(targetRules);
     }
 
     private static void ExportBindings(Action<int, int> reportProgress)

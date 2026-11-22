@@ -104,7 +104,8 @@ public static class GlueTargetUtilities
             new XElement("UnrealSharpUserAssemblyDirectory", target.OutputDirectory),
             new XElement("UETargetType", target.Type), new XElement("UEBuildConfig", target.Configuration));
         GlueTarget.WriteIfChanged(target.PropsPath, new XElement("Project", properties).ToString());
-        XElement items = new("ItemGroup", new XElement("Reference", new XAttribute("Remove", string.Join(";", target.NativeModules.Append(GlueTarget.MergedAssemblyName)))));
+        // Also drop the merged engine plugin glue of the previous layout from existing user projects.
+        XElement items = new("ItemGroup", new XElement("Reference", new XAttribute("Remove", string.Join(";", target.NativeModules.Append("_MergedEnginePlugin")))));
         foreach (string project in target.Projects)
             items.Add(new XElement("Reference", new XAttribute("Include", Path.GetFileNameWithoutExtension(project)),
                 new XElement("HintPath", "$(UnrealSharpUserAssemblyDirectory)/" + Path.GetFileNameWithoutExtension(project) + ".dll"), new XElement("Private", "true")));

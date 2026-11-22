@@ -60,19 +60,25 @@ public static class BuildUtilities
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.Ordinal).ToList();
         foreach (ModuleInfo module in modules.Where(module => !module.IsExtendingModule))
             target.ModuleAssemblies.Add(module.ModuleName, module.AssemblyName);
-        target.Projects.AddRange(modules.Where(module => !module.IsPartOfEngine && !module.IsExtendingModule)
+        // Units first, in dependency order, then project glue: consumers that compile the
+        // projects one by one (packaging) can follow this order.
+        target.Projects.AddRange(GlueUnit.All.Select(unit => unit.CsProjPath));
+        target.Projects.AddRange(modules.Where(module => !module.IsPartOfEngine && !module.IsExtendingModule && !module.IsEngineGlueUnit)
             .Select(module => module.CsProjPath).Distinct(StringComparer.OrdinalIgnoreCase));
         ModuleFactory.ValidateProjectGraph(modules);
 
-        // Fixed and merged build inputs are prepared independently of project modules.
+        // The framework's compile items are prepared independently of optional glue.
         XElement engineItems = new("ItemGroup");
         foreach (ModuleInfo module in modules.Where(module => module.IsPartOfEngine))
             engineItems.Add(new XElement("Compile", new XAttribute("Include", "$(MSBuildThisFileDirectory)" +
                 Path.GetRelativePath(target.EngineGlue, module.GlueOutputDirectory).Replace('\\', '/') + "/*.generated.cs")));
         GlueTarget.WriteIfChanged(Path.Combine(target.EngineGlue, "UnrealSharp.EngineGlue.props"), new XElement("Project", engineItems).ToString());
-        ModuleFactory.PrepareEnginePluginProject(modules);
         GlueTargetUtilities.WriteBuildProps(target);
         target.Save();
+        int engineSource = modules.Count(module => module.IsEngineGlueUnit && module.IsEngineSource);
+        ConsoleUtilities.Log($"Glue layout: {modules.Count(module => module.IsFixedGlue)} framework modules in UnrealSharp.dll, " +
+            $"{modules.Count(module => module.IsEngineGlueUnit)} optional engine modules in {GlueUnit.All.Count} units " +
+            $"({engineSource} from Engine/Source), {target.Projects.Count - GlueUnit.All.Count} project glue assemblies.");
     }
 
     public static void BuildUnrealSharpBindings()
@@ -86,25 +92,23 @@ public static class BuildUtilities
             () => GlueBuildUtilities.BuildFramework(target, extraArguments: extraArguments));
     }
 
-    public static void BuildEnginePluginBindings()
+    public static void BuildEngineGlueUnits()
     {
         if (!ShouldCompileBindings) return;
         GlueTarget target = GeneratorStatics.Target;
-        string[] projects = target.Projects.Where(IsEnginePluginProject).ToArray();
-        BuildGlueIfNeeded("EnginePlugin", projects, () => GlueBuildUtilities.BuildEnginePluginBindings(target));
+        // A distributable plugin bundle is built from source; local targets share the unit cache.
+        if (target.IsDistributionBuild) GlueBuildUtilities.BuildUnitBindings(target);
+        else GlueUnitCache.Build(target);
     }
 
     public static void BuildProjectBindings()
     {
         if (!ShouldCompileBindings) return;
         GlueTarget target = GeneratorStatics.Target;
-        string[] projects = target.Projects.Where(project => !IsEnginePluginProject(project)).ToArray();
+        string[] projects = target.Projects.Where(project => !target.IsUnitProject(project)).ToArray();
         BuildGlueIfNeeded("Project", projects, () => GlueBuildUtilities.BuildProjectBindings(target));
         ModuleFactory.SaveModuleDependencies();
     }
-
-    private static bool IsEnginePluginProject(string project) =>
-        string.Equals(Path.GetFileNameWithoutExtension(project), GlueTarget.MergedAssemblyName, StringComparison.OrdinalIgnoreCase);
 
     private static void BuildGlueIfNeeded(string stage, string[] projects, Action build)
     {
@@ -112,7 +116,7 @@ public static class BuildUtilities
         HashSet<string> assemblies = projects.Select(project => Path.GetFileNameWithoutExtension(project)!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool dirty = ModuleUtilities.PackageToModuleInfo.Values.Any(module => module.IsDirty && assemblies.Contains(module.AssemblyName));
         string[] outputs = assemblies.Select(assembly => Path.Combine(GeneratorStatics.Target.OutputDirectory, assembly + ".dll")).ToArray();
-        BuildIfNeeded(stage, dirty, outputs, () => GetBuildInputs(projects, includeMerged: stage == "Project"), build);
+        BuildIfNeeded(stage, dirty, outputs, () => GetBuildInputs(projects), build);
     }
 
     private static void BuildIfNeeded(string stage, bool dirty, string[] outputs, Func<string> getInputs, Action build)
@@ -131,7 +135,7 @@ public static class BuildUtilities
         GlueTarget.WriteIfChanged(stamp, getInputs());
     }
 
-    private static string GetBuildInputs(string[] projects, bool framework = false, bool includeMerged = false)
+    private static string GetBuildInputs(string[] projects, bool framework = false)
     {
         GlueTarget target = GeneratorStatics.Target;
         List<string> files = new()
@@ -146,10 +150,10 @@ public static class BuildUtilities
             files.AddRange(projects);
             files.Add(Path.Combine(target.PluginDirectory, "UnrealSharp.Shared.props"));
             files.Add(Path.Combine(target.Root, "UnrealSharp.References.targets"));
+            // The unit manifest records the content hash of every materialized engine glue unit.
+            files.Add(GlueUnitCache.ManifestPath(target));
             if (Directory.Exists(target.BindingsDirectory))
                 references.AddRange(Directory.EnumerateFiles(target.BindingsDirectory, "*.dll"));
-            if (includeMerged && target.Projects.Any(IsEnginePluginProject))
-                references.Add(Path.Combine(target.OutputDirectory, GlueTarget.MergedAssemblyName + ".dll"));
         }
 
         // Another project can rebuild the shared DLL without changing its bytes.

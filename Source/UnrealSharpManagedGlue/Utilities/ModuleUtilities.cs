@@ -29,10 +29,16 @@ public sealed class ModuleInfo
 	public string? PluginFile { get; }
 	public bool IsRequiredPlugin { get; }
 	public bool IsFixedGlue { get; private set; }
-	public bool IsMergedGlue => IsEngineModule && !IsFixedGlue && !IsExtendingModule;
+	/// <summary>
+	/// Optional engine glue: compiled as part of a content-addressed glue unit (the shared base unit
+	/// or the unit of an explicitly enabled Engine plugin, see GlueUnit) that every project using this
+	/// plugin copy can reuse.
+	/// </summary>
+	public bool IsEngineGlueUnit => IsEngineModule && !IsFixedGlue && !IsExtendingModule && !EmitsToProjectDirectory;
+	public GlueUnit? Unit { get; internal set; }
 	public string AssemblyName => IsFixedGlue ? "UnrealSharp" : IsExtendingModule
 		? ModuleUtilities.GetModuleInfo(Module.GetPackageExtensions()).AssemblyName
-		: Path.GetFileNameWithoutExtension(CsProjPath);
+		: Unit?.Name ?? Path.GetFileNameWithoutExtension(CsProjPath);
 	
 	public bool IsDirty { get; private set; }
 
@@ -54,8 +60,6 @@ public sealed class ModuleInfo
 
 	internal ModuleInfo(string moduleName, string moduleRoot, UhtPackage package)
 	{
-		if (string.Equals(moduleName, GlueTarget.MergedAssemblyName, StringComparison.OrdinalIgnoreCase))
-			throw new InvalidOperationException($"Module '{moduleName}' uses the reserved generated engine plugin assembly name '{GlueTarget.MergedAssemblyName}'. Rename the native module.");
 		Module = package;
 		ModuleName = moduleName;
 		ModuleRoot = moduleRoot;
@@ -68,8 +72,11 @@ public sealed class ModuleInfo
 		IsProjectSource = plugin == null && !IsEngineSource;
 		IsRequiredPlugin = plugin != null && GeneratorStatics.PluginPolicy.IsRequired(plugin);
 		IsEngineModule = package.IsPartOfEngine() || IsEnginePlugin;
-		// ForceAsEngineGlue opts other modules into merged glue, not the fixed framework.
-		IsFixedGlue = IsRequiredPlugin || IsEngineSource;
+		// The framework (UnrealSharp.dll) must not depend on which plugins a project enables:
+		// it holds UnrealSharp's required plugins and the engine modules its hand-written code
+		// extends, plus their dependency closure (CloseFixedGlueDependencies). Every other engine
+		// module, including ForceAsEngineGlue ones, is optional unit glue.
+		IsFixedGlue = IsRequiredPlugin || (IsEngineSource && ModuleUtilities.FrameworkSeedModules.Contains(moduleName));
 		ScriptPath = Path.Combine(moduleRoot, CommonUnrealSharpSettings.ScriptDirectoryName, moduleName);
 	}
 	
@@ -107,9 +114,7 @@ public sealed class ModuleInfo
 		GlueOutputDirectory = IsPartOfEngine
 			? Path.Combine(target.EngineGlue, ModuleName)
 			: Path.Combine(generatedRoot, ModuleName);
-		CsProjPath = IsMergedGlue
-			? Path.Combine(target.Root, GlueTarget.MergedAssemblyName, GlueTarget.MergedAssemblyName + ".csproj")
-			: Path.Combine(GlueOutputDirectory, ModuleName + ".csproj");
+		CsProjPath = Unit?.CsProjPath ?? Path.Combine(GlueOutputDirectory, ModuleName + ".csproj");
 	}
 
 	internal void RequireFixedGlue() => IsFixedGlue = true;
@@ -129,6 +134,7 @@ public static class ModuleUtilities
 		PackageToModuleInfo.Clear();
 		BySourceName.Clear();
 		ModuleExtensions.Clear();
+		GlueUnit.Reset();
 	}
 
 	public static readonly Dictionary<UhtPackage, ModuleInfo> PackageToModuleInfo = new();
@@ -137,9 +143,7 @@ public static class ModuleUtilities
 
 	internal static void Initialize()
 	{
-		PackageToModuleInfo.Clear();
-		BySourceName.Clear();
-		ModuleExtensions.Clear();
+		Reset();
 		Build();
 	}
 
@@ -170,19 +174,35 @@ public static class ModuleUtilities
 		
 		PropagateProjectRedirection();
 		CloseFixedGlueDependencies();
-		
+
 		foreach (ModuleInfo module in PackageToModuleInfo.Values)
 		{
 			module.DependencyModules.RemoveWhere(static dependency => dependency.IsPartOfEngine);
+		}
+
+		GlueUnit.Assign(PackageToModuleInfo.Values);
+		foreach (ModuleInfo module in PackageToModuleInfo.Values)
+		{
 			module.ResolveOutputPaths();
 		}
 	}
+
+	/// <summary>
+	/// Engine modules whose types the hand-written framework (Managed/UnrealSharp) extends or uses.
+	/// Together with UnrealSharp's required plugins and their dependency closure they form the
+	/// project-independent UnrealSharp.dll.
+	/// </summary>
+	internal static readonly HashSet<string> FrameworkSeedModules = new(StringComparer.OrdinalIgnoreCase)
+	{
+		"CoreUObject", "Engine", "InputCore", "SlateCore", "UMG", "GameplayTags",
+	};
 
 	private static void CloseFixedGlueDependencies()
 	{
 		// A fixed glue type must never acquire a reference to the target's optional assembly.
 		Queue<ModuleInfo> pending = new(PackageToModuleInfo.Values.Where(module => module.IsFixedGlue));
 		HashSet<ModuleInfo> visited = new();
+		List<string> included = new();
 		while (pending.TryDequeue(out ModuleInfo? module))
 		{
 			if (!visited.Add(module)) continue;
@@ -195,11 +215,13 @@ public static class ModuleUtilities
 					if (!dependency.IsEngineModule)
 						throw new InvalidOperationException($"Fixed UnrealSharp glue '{module.ModuleName}' depends on project glue '{dependency.ModuleName}'.");
 					dependency.RequireFixedGlue();
-					ConsoleUtilities.Log($"Including {dependency.ModuleName} in UnrealSharp.dll: required by {module.ModuleName}.");
+					included.Add(dependency.ModuleName);
 				}
 				pending.Enqueue(dependency);
 			}
 		}
+		if (included.Count > 0)
+			ConsoleUtilities.Log($"UnrealSharp.dll also includes {included.Count} modules the framework glue references: {string.Join(", ", included.OrderBy(name => name, StringComparer.Ordinal))}.");
 	}
 
 	public static ModuleInfo GetModuleInfo(UhtPackage package)
