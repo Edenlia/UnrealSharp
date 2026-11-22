@@ -100,18 +100,12 @@ void UCSScriptStruct::PrepareForRecompile(TArray<TSharedPtr<FCSManagedTypeDefini
 	{
 		Owner->CollectBytecodeAndPropertyReferencedObjects();
 
-		// A parameter belongs to its function; the managed type to rebuild is the function's class.
-		UObject* OwnerType = Owner->IsA<UFunction>() ? static_cast<UObject*>(Owner->GetOwnerClass()) : Owner;
-		const UUserDefinedStruct* OwnerStruct = Cast<UUserDefinedStruct>(OwnerType);
-		if (OwnerStruct && OwnerStruct->Status == UDSS_Duplicate)
+		// Managed classes are recompiled and reinstanced once the assembly has loaded; managed structs embedding
+		// this one have no such pass and would keep the snapshot as their member type.
+		UCSScriptStruct* OwnerStruct = Cast<UCSScriptStruct>(Owner);
+		if (OwnerStruct && OwnerStruct->Status != UDSS_Duplicate && OwnerStruct->HasManagedTypeDefinition())
 		{
-			continue;
-		}
-
-		ICSManagedTypeInterface* ManagedOwner = Cast<ICSManagedTypeInterface>(OwnerType);
-		if (ManagedOwner && ManagedOwner->HasManagedTypeDefinition())
-		{
-			OutManagedOwners.AddUnique(ManagedOwner->GetManagedTypeDefinition());
+			OutManagedOwners.AddUnique(OwnerStruct->GetManagedTypeDefinition());
 		}
 	}
 }

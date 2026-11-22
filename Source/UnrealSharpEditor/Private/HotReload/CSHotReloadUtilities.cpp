@@ -233,7 +233,7 @@ void FCSHotReloadUtilities::RecompileUserStructsUsingRebuiltStructs(const TSet<c
 		return;
 	}
 
-	// Rebuilding a struct points members of other structs at a snapshot of its previous layout. Managed owners are
+	// Rebuilding a struct points members of other structs at a snapshot of its previous layout. Managed structs are
 	// recompiled with it; user defined structs are recompiled by the editor, as it does for their own member structs.
 	auto ReferencesPreviousLayout = [&RebuiltStructs](const FProperty* Property, auto& Self) -> bool
 	{

@@ -18,7 +18,7 @@ public:
 	void Initialize();
 
 #if WITH_EDITOR
-	/** Moves everything holding the current layout onto a snapshot of it. Returns the managed types that embed this struct. */
+	/** Moves everything holding the current layout onto a snapshot of it. Returns the managed structs that embed this struct. */
 	void PrepareForRecompile(TArray<TSharedPtr<FCSManagedTypeDefinition>>& OutManagedOwners);
 #endif
 	

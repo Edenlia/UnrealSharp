@@ -43,7 +43,7 @@ void UCSManagedStructCompiler::Compile(UField* TypeToRecompile, const TSharedPtr
 #if WITH_EDITOR
 	UCSManager::Get().OnNewStructEvent().Broadcast(Struct);
 
-	// Types embedding the struct still point at its previous layout and must be rebuilt against the new one,
+	// Structs embedding this one still point at its previous layout and must be rebuilt against the new one,
 	// as the editor recompiles user defined structs that contain a changed struct.
 	for (const TSharedPtr<FCSManagedTypeDefinition>& ManagedOwner : ManagedOwners)
 	{
