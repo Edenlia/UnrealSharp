@@ -1,70 +1,25 @@
 #include "Types/CSScriptStruct.h"
 
 #if WITH_EDITOR
-#include "Engine/DataTable.h"
-#include "StructUtils/StructUtilsTypes.h"
+#include "Kismet2/StructureEditorUtils.h"
+#include "Misc/EngineVersionComparison.h"
 #include "UObject/FieldIterator.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-namespace
-{
-	// First pass of FStructUtilsEditorModule::PreChange: StructUtils values (instanced structs, instanced struct
-	// containers, property bags) holding the struct are pointed at the layout snapshot that still describes their
-	// memory. The post-change broadcast at the end of hot reload runs the second pass and migrates them.
-	void PointStructUtilsValuesAtSnapshot(const UUserDefinedStruct* LayoutSnapshot)
-	{
-		// Collects nothing; visiting makes each value's AddStructReferencedObjects run.
-		class FVisitorReferenceCollector : public FReferenceCollector
-		{
-		public:
-			virtual bool IsIgnoringArchetypeRef() const override { return false; }
-			virtual bool IsIgnoringTransient() const override { return false; }
-			virtual void HandleObjectReference(UObject*& Object, const UObject* ReferencingObject, const FProperty* ReferencingProperty) override {}
-		};
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+PRAGMA_DISABLE_INTERNAL_WARNINGS
+#include "StructUtils/StructReinstancer.h"
+PRAGMA_ENABLE_INTERNAL_WARNINGS
+#endif
 
-		FVisitorReferenceCollector Collector;
-		UE::StructUtils::Private::FStructureToReinstantiateScope ReinstantiateScope(LayoutSnapshot);
-
-		for (TObjectIterator<UObject> It; It; ++It)
-		{
-			UE::StructUtils::Private::FCurrentReinstantiationOuterObjectScope OuterScope(*It);
-			Collector.AddPropertyReferencesWithStructARO(It->GetClass(), *It);
-		}
-
-		for (TObjectIterator<UClass> It; It; ++It)
-		{
-			UClass* Class = *It;
-			if (void* SparseData = const_cast<void*>(Class->GetSparseClassData(EGetSparseClassDataMethod::ReturnIfNull)))
-			{
-				UE::StructUtils::Private::FCurrentReinstantiationOuterObjectScope OuterScope(Class);
-				Collector.AddPropertyReferencesWithStructARO(Class->GetSparseClassDataStruct(), SparseData);
-			}
-
-			if (UObject* DefaultObject = Class->GetDefaultObject(false))
-			{
-				UE::StructUtils::Private::FCurrentReinstantiationOuterObjectScope OuterScope(DefaultObject);
-				Collector.AddPropertyReferencesWithStructARO(Class, DefaultObject);
-			}
-		}
-	}
-}
+UClass* UCSScriptStruct::SnapshotEditorDataClass = nullptr;
 
 void UCSScriptStruct::PrepareForRecompile(TArray<TSharedPtr<FCSManagedTypeDefinition>>& OutManagedOwners)
 {
 	if (GetStructureSize() == 0)
 	{
 		return;
-	}
-
-	// Data tables are not change listeners; FStructureEditorUtils::BroadcastPreChange serializes their rows with the
-	// old layout directly. The post-change broadcast at the end of hot reload restores them with the new layout.
-	for (TObjectIterator<UDataTable> It; It; ++It)
-	{
-		if (It->RowStruct == this)
-		{
-			It->CleanBeforeStructChange();
-		}
 	}
 
 	// Existing properties must retain the old layout while their owners are reinstanced.
@@ -83,7 +38,27 @@ void UCSScriptStruct::PrepareForRecompile(TArray<TSharedPtr<FCSManagedTypeDefini
 	Duplicate->DefaultStructInstance.Recreate(Duplicate);
 	Duplicate->CopyScriptStruct(Duplicate->DefaultStructInstance.GetStructMemory(), GetDefaultInstance());
 
-	PointStructUtilsValuesAtSnapshot(Duplicate);
+	// Same order as FUserDefinedStructureCompilerUtils::CompileStruct: once the snapshot exists, notify the editor while
+	// the old layout is still linked. Data tables save their rows, and listeners such as StructUtils, RigVM, Optimus and
+	// Python keep or release what they hold. The editor data is dropped when the struct is purged.
+	if (SnapshotEditorDataClass)
+	{
+		EditorData = NewObject<UObject>(this, SnapshotEditorDataClass, NAME_None, RF_Transient);
+		FStructureEditorUtils::BroadcastPreChange(this);
+		bPendingPostChange = true;
+	}
+
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+	// From UE 5.8, instanced structs, instanced struct containers and property bags are migrated by the struct's
+	// compiler instead of a listener. Register the snapshot that still describes their memory.
+	PRAGMA_DISABLE_INTERNAL_WARNINGS
+	UE::StructUtils::FStructReinstancer* Reinstancer = UE::StructUtils::FStructReinstancer::GetInstance();
+	if (Reinstancer)
+	{
+		Reinstancer->AddStruct(this, Duplicate);
+	}
+	PRAGMA_ENABLE_INTERNAL_WARNINGS
+#endif
 
 	TSet<UStruct*> Owners;
 	for (TAllFieldsIterator<FStructProperty> It(RF_NoFlags); It; ++It)
@@ -107,6 +82,37 @@ void UCSScriptStruct::PrepareForRecompile(TArray<TSharedPtr<FCSManagedTypeDefini
 		{
 			OutManagedOwners.AddUnique(OwnerStruct->GetManagedTypeDefinition());
 		}
+	}
+
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+	// Save the objects holding such values now that properties use the snapshot, as CompileStruct does.
+	if (Reinstancer)
+	{
+		PRAGMA_DISABLE_INTERNAL_WARNINGS
+		Reinstancer->CollectObjects();
+		PRAGMA_ENABLE_INTERNAL_WARNINGS
+	}
+#endif
+}
+
+void UCSScriptStruct::FinishRecompile()
+{
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+	// Load the saved objects back with the rebuilt struct before listeners are told it changed.
+	PRAGMA_DISABLE_INTERNAL_WARNINGS
+	UE::StructUtils::FStructReinstancer* Reinstancer = UE::StructUtils::FStructReinstancer::GetInstance();
+	if (Reinstancer && Reinstancer->IsReinstanting(this))
+	{
+		Reinstancer->SetCompiledStruct(this, this);
+		Reinstancer->ReinstanceObjects();
+	}
+	PRAGMA_ENABLE_INTERNAL_WARNINGS
+#endif
+
+	if (bPendingPostChange)
+	{
+		bPendingPostChange = false;
+		FStructureEditorUtils::BroadcastPostChange(this);
 	}
 }
 #endif

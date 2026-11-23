@@ -8,8 +8,8 @@ FProperty* UCSStructPropertyGenerator::CreateProperty(UField* Outer, const FCSPr
 	UScriptStruct* Struct = FieldType->InnerType.ResolveField<UScriptStruct>();
 
 #if WITH_EDITOR
-	// A managed struct still pending recompilation must be relinked before a member takes its layout;
-	// recompiling it afterwards would move this member to a snapshot of the previous layout.
+	// A managed struct still pending recompilation must be rebuilt before a member takes its layout;
+	// rebuilding it afterwards would move this member to a snapshot of the previous layout.
 	if (UCSScriptStruct* PendingStruct = Cast<UCSScriptStruct>(Struct); PendingStruct && PendingStruct->HasManagedTypeDefinition())
 	{
 		PendingStruct->GetManagedTypeDefinition()->GetDefinition();

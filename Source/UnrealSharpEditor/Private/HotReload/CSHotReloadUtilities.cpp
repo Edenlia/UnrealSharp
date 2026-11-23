@@ -212,14 +212,13 @@ void FCSHotReloadUtilities::RefreshStructs(const TSet<FCSObjectID>& RebuiltTypes
 	for (const FCSObjectID& ObjectID : RebuiltTypes)
 	{
 		UCSScriptStruct* RebuiltStruct = ObjectID.GetUObject<UCSScriptStruct>();
-		
+
 		if (!IsValid(RebuiltStruct))
 		{
 			continue;
 		}
-		
+
 		RebuiltStruct->OnChanged();
-		FStructureEditorUtils::BroadcastPostChange(RebuiltStruct);
 		RebuiltStructs.Add(RebuiltStruct);
 	}
 
@@ -260,10 +259,10 @@ void FCSHotReloadUtilities::RecompileUserStructsUsingRebuiltStructs(const TSet<c
 	};
 
 	TArray<UUserDefinedStruct*> UserStructsToRecompile;
-	for (TObjectIterator<UUserDefinedStruct> It(RF_ClassDefaultObject, true, EInternalObjectFlags::Garbage); It; ++It)
+	for (TObjectIterator<UUserDefinedStruct> It; It; ++It)
 	{
 		UUserDefinedStruct* UserStruct = *It;
-		if (UserStruct->IsA<UCSScriptStruct>() || UserStruct->Status == UDSS_Duplicate)
+		if (!IsValid(UserStruct) || UserStruct->IsA<UCSScriptStruct>() || UserStruct->Status == UDSS_Duplicate)
 		{
 			continue;
 		}
