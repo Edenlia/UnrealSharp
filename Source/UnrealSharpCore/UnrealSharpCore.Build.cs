@@ -176,16 +176,22 @@ public class UnrealSharpCore : ModuleRules
 		// complete architecture set. This is identity metadata for the exporter.
 		PublicDefinitions.Add("UNREALSHARP_UHT_CONTEXT_SHA256=\"" + ProducerContextHash + "\"");
 		string SharedRoot = Path.Combine(PluginDirectory, "Intermediate", "UnrealSharp", "UHT", Target.Type.ToString());
-		lock (ActiveProducerContexts)
-		{
-			if (ActiveProducerContexts.TryGetValue(SharedRoot, out var ActiveContext) && ActiveContext != ProducerContextJson)
-			{
-				throw new BuildException("UnrealSharp shared UHT output requires separate invocations for different target profiles.");
-			}
-			ActiveProducerContexts[SharedRoot] = ProducerContextJson;
-		}
 		GenerateHeaderFuncs.Add(("UHT", (Logger, Directory) =>
 		{
+			// Claim the shared TargetType output only when this target's code generation actually runs.
+			// Rules are also constructed for several profiles of one target in a single process without
+			// generating code (project files, including UAT's run-only Xcode project that discovers the
+			// Mac and IOS frameworks, and target queries); rejecting those would drop a platform's
+			// native info instead of protecting the shared output.
+			lock (ActiveProducerContexts)
+			{
+				if (ActiveProducerContexts.TryGetValue(SharedRoot, out var ActiveContext) && ActiveContext != ProducerContextJson)
+				{
+					throw new BuildException("UnrealSharp shared UHT output requires separate invocations for different target profiles.");
+				}
+				ActiveProducerContexts[SharedRoot] = ProducerContextJson;
+			}
+
 			string ContextPath = Path.Combine(Directory.FullName, "UnrealSharp.TargetContext.json");
 			ExternalDependencies.Add(ContextPath);
 			if (!File.Exists(ContextPath) || !File.ReadAllBytes(ContextPath).SequenceEqual(ProducerContextBytes))
