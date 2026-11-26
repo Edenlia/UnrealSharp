@@ -3,6 +3,7 @@
 #include "CSSourceCodeNavigation.h"
 #include "Editor/UnrealEdEngine.h"
 #include "Preferences/UnrealEdOptions.h"
+#include "ReflectionData/CSClassReflectionData.h"
 #include "SourceCodeNavigation.h"
 #include "SubobjectData.h"
 #include "Types/CSBlueprint.h"
@@ -32,10 +33,28 @@ namespace
 		return Data.HasValidSocket() ? Cast<UCSBlueprint>(Data.GetBlueprint()) : nullptr;
 	}
 
-	const UCSClass* GetComponentSourceClass(const UCSBlueprint& Blueprint)
+	const UCSClass* GetComponentSourceClass(const UCSBlueprint& Blueprint, FName VariableName, FString& OutPropertyName)
 	{
 		const UCSClass* SourceClass = Cast<UCSClass>(Blueprint.GeneratedClass);
-		return IsValid(SourceClass) && SourceClass->HasManagedTypeDefinition() ? SourceClass : nullptr;
+		if (!IsValid(SourceClass) || !SourceClass->HasManagedTypeDefinition())
+		{
+			return nullptr;
+		}
+
+		// SCS node names come from reflection data. Use the C# name for Roslyn.
+		const TSharedPtr<FCSClassReflectionData> ReflectionData = SourceClass->GetReflectionData<FCSClassReflectionData>();
+		const FCSPropertyReflectionData* ComponentProperty = ReflectionData->Properties.FindByPredicate([VariableName](const FCSPropertyReflectionData& Property)
+		{
+			return Property.GetName() == VariableName && Property.InnerType.IsValid()
+				&& Property.InnerType->PropertyType == ECSPropertyType::DefaultComponent;
+		});
+		if (!ComponentProperty)
+		{
+			return nullptr;
+		}
+
+		OutPropertyName = ComponentProperty->FieldName.GetSourceName();
+		return SourceClass;
 	}
 
 	bool CanShowComponentSourceLinks()
@@ -63,7 +82,8 @@ void RegisterCSSubobjectSourceMenu(FToolMenuOwner Owner)
 		const TArray<FSubobjectDataHandle> Selection = Editor->GetSelectedHandles();
 		const FSubobjectData* Data = Selection.Num() == 1 ? Selection[0].GetData() : nullptr;
 		const UCSBlueprint* Blueprint = Data ? GetManagedComponentBlueprint(*Data) : nullptr;
-		const UCSClass* SourceClass = Blueprint ? GetComponentSourceClass(*Blueprint) : nullptr;
+		FString PropertyName;
+		const UCSClass* SourceClass = Blueprint ? GetComponentSourceClass(*Blueprint, Data->GetVariableName(), PropertyName) : nullptr;
 		if (!SourceClass)
 		{
 			return;
@@ -73,11 +93,11 @@ void RegisterCSSubobjectSourceMenu(FToolMenuOwner Owner)
 		InSection.AddMenuEntry(
 			"UnrealSharp.OpenComponentSource",
 			LOCTEXT("OpenComponentSource", "Open C# Source"),
-			LOCTEXT("OpenComponentSourceTooltip", "Open the C# class that declares this component."),
+			LOCTEXT("OpenComponentSourceTooltip", "Open the C# declaration of this component."),
 			FSourceCodeNavigation::GetOpenSourceCodeIDEIcon(),
-			FUIAction(FExecuteAction::CreateLambda([WeakClass]()
+			FUIAction(FExecuteAction::CreateLambda([WeakClass, PropertyName = MoveTemp(PropertyName)]()
 			{
-				FCSSourceCodeNavigation::OpenClass(WeakClass.Get());
+				FCSSourceCodeNavigation::OpenProperty(WeakClass.Get(), PropertyName);
 			})));
 	}));
 }
@@ -94,7 +114,8 @@ TSharedPtr<SWidget> FCSSubobjectEditorCustomization::GetControlsWidget(TSharedRe
 		return nullptr;
 	}
 
-	const UCSClass* SourceClass = GetComponentSourceClass(*Blueprint);
+	FString PropertyName;
+	const UCSClass* SourceClass = GetComponentSourceClass(*Blueprint, Data.GetVariableName(), PropertyName);
 	if (!SourceClass)
 	{
 		return SNullWidget::NullWidget;
@@ -111,9 +132,9 @@ TSharedPtr<SWidget> FCSSubobjectEditorCustomization::GetControlsWidget(TSharedRe
 			return CanShowComponentSourceLinks() ? EVisibility::Visible : EVisibility::Collapsed;
 		})
 		.IsEnabled_Lambda([WeakClass]() { return WeakClass.IsValid(); })
-		.OnNavigate_Lambda([WeakClass]()
+		.OnNavigate_Lambda([WeakClass, PropertyName = MoveTemp(PropertyName)]()
 		{
-			FCSSourceCodeNavigation::OpenClass(WeakClass.Get());
+			FCSSourceCodeNavigation::OpenProperty(WeakClass.Get(), PropertyName);
 		});
 }
 #endif

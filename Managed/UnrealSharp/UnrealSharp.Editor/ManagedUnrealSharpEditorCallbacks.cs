@@ -22,29 +22,31 @@ public unsafe struct FManagedUnrealSharpEditorCallbacks()
     public delegate* unmanaged<char*, IntPtr, void> LoadSolution = &ManagedUnrealSharpEditorCallbacks.LoadSolution;
     public delegate* unmanaged<char*, IntPtr, void> LoadProject = &ManagedUnrealSharpEditorCallbacks.LoadProject;
 
-    public delegate* unmanaged<char*, char*, IntPtr, int*, int*, IntPtr, NativeBool> FindClassSource = &ManagedUnrealSharpEditorCallbacks.FindClassSource;
+    public delegate* unmanaged<char*, char*, char*, IntPtr, int*, int*, IntPtr, NativeBool> FindDeclarationSource = &ManagedUnrealSharpEditorCallbacks.FindDeclarationSource;
 }
 
 public static class ManagedUnrealSharpEditorCallbacks
 {
     [UnmanagedCallersOnly]
-    public static unsafe NativeBool FindClassSource(char* assemblyName, char* typeName, IntPtr filePathBuffer,
-        int* line, int* column, IntPtr exceptionBuffer)
+    public static unsafe NativeBool FindDeclarationSource(char* assemblyName, char* typeName, char* propertyName,
+        IntPtr filePathBuffer, int* line, int* column, IntPtr exceptionBuffer)
     {
         try
         {
             string assembly = new(assemblyName);
             string name = new(typeName);
+            string? property = propertyName == null ? null : new string(propertyName);
             Compilation? compilation = SolutionManager.GetCompilationByAssemblyName(assembly);
             if (compilation is null)
             {
                 throw new InvalidOperationException($"The C# solution has not loaded source for assembly '{assembly}'. Wait for solution loading to finish and try again.");
             }
 
-            Location? location = SourceCodeNavigation.FindClassDeclaration(compilation, name);
+            Location? location = SourceCodeNavigation.FindDeclaration(compilation, name, property);
             if (location is null)
             {
-                throw new InvalidOperationException($"Could not find the source declaration of '{name}' in '{assembly}'.");
+                string declaration = property is null ? name : $"{name}.{property}";
+                throw new InvalidOperationException($"Could not find the source declaration of '{declaration}' in '{assembly}'.");
             }
 
             FileLinePositionSpan span = location.GetLineSpan();

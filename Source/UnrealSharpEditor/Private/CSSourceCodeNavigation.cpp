@@ -11,7 +11,7 @@
 namespace
 {
 	// Report failures like native source navigation does: a notification instead of a blocking dialog.
-	void NotifyOpenClassFailed(const FText& Reason)
+	void NotifyOpenSourceFailed(const FText& Reason)
 	{
 		FNotificationInfo Info(FText::Format(LOCTEXT("OpenClassFailed", "Failed to open C# source: {0}"), Reason));
 		Info.ExpireDuration = 5.0f;
@@ -42,6 +42,16 @@ bool FCSSourceCodeNavigation::NavigateToClass(const UClass* Class)
 
 bool FCSSourceCodeNavigation::OpenClass(const UClass* Class)
 {
+	return OpenDeclaration(Class, nullptr);
+}
+
+bool FCSSourceCodeNavigation::OpenProperty(const UClass* Class, const FString& PropertyName)
+{
+	return OpenDeclaration(Class, *PropertyName);
+}
+
+bool FCSSourceCodeNavigation::OpenDeclaration(const UClass* Class, const TCHAR* PropertyName)
+{
 	const UCSClass* ManagedClass = Cast<UCSClass>(Class);
 	if (!IsValid(ManagedClass) || !ManagedClass->HasManagedTypeDefinition())
 	{
@@ -49,9 +59,9 @@ bool FCSSourceCodeNavigation::OpenClass(const UClass* Class)
 	}
 
 	const FCSManagedEditorCallbacks& Callbacks = FUnrealSharpEditorModule::Get().GetManagedEditorCallbacks();
-	if (!Callbacks.FindClassSource)
+	if (!Callbacks.FindDeclarationSource)
 	{
-		NotifyOpenClassFailed(LOCTEXT("EditorNotReady", "The C# editor is not initialized yet. Try again after the C# solution has loaded."));
+		NotifyOpenSourceFailed(LOCTEXT("EditorNotReady", "The C# editor is not initialized yet. Try again after the C# solution has loaded."));
 		return false;
 	}
 
@@ -60,9 +70,10 @@ bool FCSSourceCodeNavigation::OpenClass(const UClass* Class)
 	FString Error;
 	int32 Line = 0;
 	int32 Column = 0;
-	if (!Callbacks.FindClassSource(*FieldName.GetAssemblyName().ToString(), *FieldName.GetFullName(), &FilePath, &Line, &Column, &Error))
+	if (!Callbacks.FindDeclarationSource(*FieldName.GetAssemblyName().ToString(), *FieldName.GetFullName(),
+		PropertyName, &FilePath, &Line, &Column, &Error))
 	{
-		NotifyOpenClassFailed(FText::FromString(Error));
+		NotifyOpenSourceFailed(FText::FromString(Error));
 		return false;
 	}
 
