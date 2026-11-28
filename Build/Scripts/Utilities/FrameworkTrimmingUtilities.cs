@@ -54,7 +54,7 @@ internal static class FrameworkTrimmingUtilities
             "-p:ImportDirectoryBuildProps=false",
             "-p:ImportDirectoryBuildTargets=false",
             "-p:ImportDirectoryPackagesProps=false",
-            $"-p:PublishDir=\"{TrimmedFolder}{Path.DirectorySeparatorChar}\"",
+            $"-p:PublishDir={Path.GetFullPath(TrimmedFolder)}",
         ]);
 
         long SizeBefore = 0;
